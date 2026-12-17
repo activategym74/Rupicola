@@ -459,6 +459,31 @@ select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
 set role authenticated;
 reset role;
 
+-- ===== Crear usuario con contraseña desde la app
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+set role authenticated;
+select user_create_with_password(:'b', 'Nuevo@Rupicola.test', 'clave123', 'Nuevo Cajero',
+  (select id from roles where business_id = :'b' and code = 'cashier'), '300') as nuevo_m \gset
+reset role;
+select pg_temp.check((select encrypted_password = crypt('clave123', encrypted_password)
+  from auth.users where email = 'nuevo@rupicola.test'), 'crea el acceso con la contraseña indicada');
+select pg_temp.check(exists (select 1 from auth.identities i join auth.users u on u.id = i.user_id where u.email = 'nuevo@rupicola.test'), 'crea la identidad de correo');
+select pg_temp.check((select count(*) from members where id = :'nuevo_m' and active) = 1, 'queda vinculado y activo');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+set role authenticated;
+select user_set_password(:'nuevo_m', 'otra456');
+reset role;
+select pg_temp.check((select encrypted_password = crypt('otra456', encrypted_password) from auth.users where email = 'nuevo@rupicola.test'), 'el admin le cambia la contraseña');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000c');
+set role authenticated;
+do $$ begin
+  perform user_create_with_password((select id from businesses where slug = 'rupicola'), 'x@x.test', 'clave123', 'Intruso',
+    (select id from roles where business_id = (select id from businesses where slug = 'rupicola') and code = 'admin'));
+  raise exception 'debió fallar';
+exception when others then if sqlerrm = 'debió fallar' then raise; end if; raise notice 'ok · cocinero no puede crear usuarios (%)', sqlerrm; end $$;
+reset role;
+
 -- ===== Aislamiento entre establecimientos
 reset role;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000ff');
