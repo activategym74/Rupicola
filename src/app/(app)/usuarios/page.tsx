@@ -24,6 +24,7 @@ export default function UsersPage() {
   const [invite, setInvite] = useState(false);
   const [editM, setEditM] = useState<Member | null>(null);
   const [editR, setEditR] = useState<Role | "new" | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     const [m, r, p] = await Promise.all([
@@ -40,7 +41,7 @@ export default function UsersPage() {
   return (
     <div className="animate-fade-in">
       <PageHeader title="Usuarios y roles" subtitle="Cada usuario ve solo los módulos y acciones autorizados"
-        actions={tab === "users" ? <button className="btn-primary" onClick={() => setInvite(true)}><UserPlus size={16} /> Invitar usuario</button> : <button className="btn-primary" onClick={() => setEditR("new")}><Plus size={16} /> Rol personalizado</button>} />
+        actions={tab === "users" ? <button className="btn-primary" onClick={() => setInvite(true)}><UserPlus size={16} /> Crear usuario</button> : <button className="btn-primary" onClick={() => setEditR("new")}><Plus size={16} /> Rol personalizado</button>} />
       <div className="mb-4 flex gap-2">{([["users", "Usuarios"], ["roles", "Roles y permisos"]] as const).map(([k, l]) =>
         <button key={k} onClick={() => setTab(k)} className={clsx("chip border !px-3 !py-1.5", tab === k ? "border-burgundy bg-burgundy text-white" : "border-stone-line bg-white")}>{l}</button>)}</div>
       {tab === "users" ? (
@@ -61,18 +62,24 @@ export default function UsersPage() {
       )}
 
       {invite && (
-        <Modal open onClose={() => setInvite(false)} title="Invitar usuario" footer={<button form="inv" className="btn-primary">Enviar invitación</button>}>
+        <Modal open onClose={() => setInvite(false)} title="Crear usuario" footer={<button form="inv" className="btn-primary" disabled={saving}>{saving ? "Creando…" : "Crear usuario"}</button>}>
           <form id="inv" className="space-y-3" onSubmit={async (e) => {
             e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
-            const r = await fetch("/api/users/invite", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ business_id: businessId, ...f }) });
-            const j = await r.json();
-            if (!r.ok) toast("error", j.error); else { toast("success", "Invitación enviada por correo"); setInvite(false); load(); }
+            if (f.password !== f.password2) return toast("error", "Las contraseñas no coinciden");
+            setSaving(true);
+            const { error } = await sb.rpc("user_create_with_password", { p_business: businessId, p_email: f.email, p_password: f.password, p_full_name: f.full_name, p_role: f.role_id, p_phone: f.phone || null });
+            setSaving(false);
+            if (error) toast("error", errMsg(error)); else { toast("success", `Usuario creado. Ya puede entrar con ${f.email}`); setInvite(false); load(); }
           }}>
             <div><label className="label">Nombre completo</label><input name="full_name" required className="input" /></div>
-            <div><label className="label">Correo</label><input name="email" type="email" required className="input" /></div>
+            <div><label className="label">Correo (será su usuario)</label><input name="email" type="email" required className="input" autoComplete="off" /></div>
             <div><label className="label">Teléfono</label><input name="phone" className="input" /></div>
             <div><label className="label">Rol</label><select name="role_id" className="input">{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></div>
-            <p className="text-xs text-charcoal/50">El usuario recibirá un correo para crear su contraseña.</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div><label className="label">Contraseña</label><input name="password" type="password" minLength={6} required className="input" autoComplete="new-password" /></div>
+              <div><label className="label">Repetir contraseña</label><input name="password2" type="password" minLength={6} required className="input" autoComplete="new-password" /></div>
+            </div>
+            <p className="text-xs text-charcoal/50">Entréguele el correo y la contraseña a la persona; puede entrar de inmediato. Si el correo ya tiene acceso en otro negocio, solo se vincula y conserva su contraseña.</p>
           </form>
         </Modal>
       )}
@@ -87,6 +94,14 @@ export default function UsersPage() {
             <div><label className="label">Teléfono</label><input name="phone" defaultValue={editM.phone ?? ""} className="input" /></div>
             <div><label className="label">Rol</label><select name="role" defaultValue={editM.role_id} className="input" disabled={editM.id === current?.member.id}>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></div>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="active" defaultChecked={editM.active} disabled={editM.id === current?.member.id} /> Activo (desactivar cierra su acceso de inmediato)</label>
+          </form>
+          <form className="mt-5 space-y-2 border-t border-stone-line pt-4" onSubmit={async (e) => {
+            e.preventDefault(); const form = e.currentTarget; const pw = String(new FormData(form).get("newpw") ?? "");
+            const { error } = await sb.rpc("user_set_password", { p_member: editM.id, p_password: pw });
+            if (error) toast("error", errMsg(error)); else { toast("success", "Contraseña cambiada"); form.reset(); }
+          }}>
+            <label className="label">Cambiar contraseña (si la olvidó)</label>
+            <div className="flex gap-2"><input name="newpw" type="password" minLength={6} required className="input" placeholder="Nueva contraseña" autoComplete="new-password" /><button className="btn-secondary shrink-0">Cambiar</button></div>
           </form>
         </Modal>
       )}
